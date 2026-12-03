@@ -1,125 +1,96 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/aegoria/aegoria-monitoring-dashboard/main/frontend/public/mark.png" width="96" alt="aegoria" />
+
 # aegoria
 
-a cybersecurity telemetry platform that watches what's happening on a system, figures out what's suspicious, and tells you about it.
+**observe. detect. protect.**
 
-aegoria takes raw system logs, processes them through a rust-based detection engine, passes the results through machine learning models for deeper analysis, stores everything in a database, and presents it through a monitoring dashboard. the whole pipeline ends with a structured security report — both in the browser and as a PDF.
+a security telemetry pipeline: raw system logs in, a scored, explained and stored security report out.
 
-it's not a commercial product. it's a working system built to demonstrate what a complete security telemetry pipeline looks like when you connect the pieces properly.
+![rust](https://img.shields.io/badge/engine-rust%20%2F%20axum-141412?style=flat-square&labelColor=0b0b0a)
+![python](https://img.shields.io/badge/ai-python%20%2F%20fastapi-141412?style=flat-square&labelColor=0b0b0a)
+![node](https://img.shields.io/badge/api-node%20%2F%20express-141412?style=flat-square&labelColor=0b0b0a)
+![react](https://img.shields.io/badge/console-react%20%2F%20vite-141412?style=flat-square&labelColor=0b0b0a)
+![postgres](https://img.shields.io/badge/store-postgresql-141412?style=flat-square&labelColor=0b0b0a)
 
----
-
-## architecture
-
-the system is split into three repositories, each handling a different layer:
-
-```
-system logs
-  │
-  ▼
-aegoria-rust (port 3000)
-  telemetry engine — collects, parses, analyzes, scores
-  outputs: SecurityReport JSON
-  │
-  ▼
-ai-model (port 5001)
-  AI analysis — ML scoring, MITRE rules, threat classification
-  outputs: enriched threat analysis
-  │
-  ▼
-aegoria-monitoring-dashboard (port 3001)
-  storage + visualization — PostgreSQL, REST API, React dashboard
-  outputs: web interface + PDF report
-```
-
-a pipeline orchestrator in the ai-model repo ties everything together. one command runs the full pipeline and produces a complete security report.
-
----
-
-## repositories
-
-### [aegoria-rust](./aegoria-rust)
-
-the core detection engine. reads system logs, parses them into structured telemetry events, runs behavioral analysis (login bursts, privilege escalation, suspicious processes, network anomalies), enriches events with threat intelligence, correlates attack patterns, computes risk scores, and generates a detailed security report.
-
-built in Rust with Axum. processes 10k events in about 3ms.
-
-### [ai-model](./ai-model)
-
-the AI analysis layer. takes the rust engine's security report and runs it through a two-layer ML scoring system (isolation forest + online SVM), 18 MITRE ATT&CK detection rules, and an alert correlation engine. also includes a secondary model that audits the primary model weekly for adversarial poisoning.
-
-contains the pipeline orchestrator that coordinates all three services, and a PDF report generator.
-
-### [aegoria-monitoring-dashboard](./aegoria-monitoring-dashboard)
-
-the frontend and persistence layer. an Express backend stores combined reports in PostgreSQL. a React dashboard displays risk scores, AI threat classifications, attack timelines, event distributions, and security recommendations.
+</div>
 
 ---
 
 ## the pipeline
 
-the full pipeline looks like this:
+```mermaid
+flowchart LR
+    logs[(system logs)] --> rust
+    subgraph rust [aegoria-rust :3000]
+        direction TB
+        r1[parse] --> r2[detect] --> r3[correlate] --> r4[score]
+    end
+    rust -- security report --> ai
+    subgraph ai [ai-model :5001]
+        direction TB
+        a1[ml scoring] --> a2[mitre rules] --> a3[alerts]
+    end
+    ai -- merged report --> api
+    subgraph dash [aegoria-monitoring-dashboard]
+        direction TB
+        api[api :3001] --> db[(postgres)]
+        api --> web[console :5173]
+    end
+    ai -. pdf .-> pdf[/final report/]
+```
 
-```
-1. rust engine scans system logs
-2. produces a SecurityReport (threats, timeline, risk score, recommendations)
-3. ai-model receives the report via HTTP
-4. runs ML scoring + rule evaluation on each event
-5. returns enriched analysis (threat score, classification, MITRE technique)
-6. orchestrator merges rust + AI results
-7. sends combined report to dashboard backend
-8. dashboard stores it in PostgreSQL
-9. frontend displays it to the analyst
-10. PDF report is generated locally
-```
+one command in `ai-model` drives the whole chain: it scans with the rust engine, sends the report to the ai service, merges both, stores the result in the dashboard and writes a pdf.
 
 ---
 
-## running the system
+## repositories
 
-```bash
-# terminal 1 — rust engine
-cd aegoria-rust && cargo run
+| repo | layer | what it does |
+| :-- | :-- | :-- |
+| [**aegoria-rust**](https://github.com/aegoria/aegoria-rust) | detection | parses syslog and auth logs into telemetry events, finds login bursts, privilege escalation, offensive tools and network anomalies, rebuilds the attack timeline and scores risk. about 3 ms for 10k events. |
+| [**ai-model**](https://github.com/aegoria/ai-model) | analysis | scores every event with an isolation forest and an online svm, evaluates 18 mitre att&ck rules, raises and correlates alerts, and audits its own model weekly for poisoning. also holds the orchestrator and the pdf generator. |
+| [**aegoria-monitoring-dashboard**](https://github.com/aegoria/aegoria-monitoring-dashboard) | storage and console | an express api over postgres with signed sessions and token protected ingest, plus a react console for risk, alerts, logs, devices and reports. |
 
-# terminal 2 — AI service
-cd ai-model && python3 -m uvicorn drift_detector.api_server:app --port 5001
+---
 
-# terminal 3 — dashboard backend
-cd aegoria-monitoring-dashboard/backend && npm run dev
+## run it
 
-# terminal 4 — dashboard frontend
-cd aegoria-monitoring-dashboard/frontend && npm run dev
+check the three repos out side by side, then:
 
-# terminal 5 — run the pipeline
-cd ai-model && python3 run_aegoria_demo.py --demo
-```
+| | terminal | command |
+| :-: | :-- | :-- |
+| 1 | rust engine | `cd aegoria-rust && cargo build && cargo run` |
+| 2 | ai service | `cd ai-model && python -m uvicorn drift_detector.api_server:app --port 5001` |
+| 3 | dashboard api | `cd aegoria-monitoring-dashboard && npm run setup && npm run dev:api` |
+| 4 | console | `cd aegoria-monitoring-dashboard && npm run dev:web` |
+| 5 | pipeline | `cd ai-model && python run_aegoria_demo.py --demo` |
 
-the `--demo` flag uses the synthetic dataset included in the rust engine so you don't need live system logs to see results.
+`--demo` uses the synthetic dataset bundled with the rust engine, so no live logs are needed. the dashboard and the orchestrator share one secret, `AEGORIA_INGEST_TOKEN`; each repo's readme lists its settings.
 
 ---
 
 ## what comes out
 
-after running the pipeline, you get:
-
-- a **security report** stored in the database with full threat analysis
-- a **dashboard** showing risk scores, AI classifications, alert details, and timelines
-- a **PDF report** saved locally with system overview, threat intelligence, attack timeline, event distribution, and recommendations
-- a **terminal summary** with the key findings
-
----
-
-## what makes this interesting
-
-most security tools are either simple log viewers or opaque black boxes. aegoria tries to be neither.
-
-the rust engine gives you fast, transparent detection with clear behavioral rules. the AI layer adds probabilistic scoring and learns from the data it sees. the secondary model watches the primary model itself — it's a detector that detects whether its own detection has been tampered with.
-
-the whole thing connects through standard HTTP APIs, so each piece can run independently or be swapped out. the rust engine doesn't care that there's an AI layer downstream. the dashboard doesn't care where its reports come from. they just follow the data contract.
+| output | where |
+| :-- | :-- |
+| merged security report | postgres, browsable at `localhost:5173/reports` |
+| timeline events as audit logs | console, `logs` and `devices` pages |
+| ai alerts with a status workflow | console, `alerts` page |
+| pdf report | `ai-model/reports/aegoria_final_report.pdf` |
+| short summary | the terminal that ran the pipeline |
 
 ---
 
-## the team
+## why it is built this way
 
-this project was built by a team of five people, Orlando, Anshuman, Jean-Michel, Jiahe & Linfeng, with backgrounds across cybersecurity, backend systems, machine learning, and frontend engineering. it started as a hackathon project during silicon days 2026 at GarageISEP and grew into a fully integrated system that actually runs end to end.
+most security tools are either plain log viewers or black boxes. aegoria tries to be neither. the rust engine gives fast, readable rules. the ai layer adds probabilistic scoring that learns from what it sees, and a second model checks whether the first one has been tampered with. every piece talks plain http and json, so each one runs alone or can be swapped out.
 
-it's not perfect, and there are plenty of things we'd do differently next time. but it works, it connects, and it produces real results from real data — and that felt worth building.
+---
+
+## team
+
+built by orlando, anshuman, jean-michel, jiahe and linfeng, across security, backend, machine learning and frontend work. it started as a hackathon project at silicon days 2026, hosted by garageisep, and grew into a system that runs end to end.
+
+it is not a commercial product and there is plenty we would do differently next time. but it works, it connects, and it turns real logs into real findings.
