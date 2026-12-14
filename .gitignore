@@ -1,0 +1,14 @@
+# the three services live in their own repositories, checked out inside this one by ./aegoria
+/aegoria-rust/
+/ai-model/
+/aegoria-monitoring-dashboard/
+
+# private scratch space for manual and end to end testing
+/testing/
+
+# written by ./aegoria: generated secrets, logs and process ids
+/.env
+/.run/
+
+.DS_Store
+__pycache__/

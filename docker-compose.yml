@@ -1,0 +1,110 @@
+# all of aegoria in containers. ./aegoria setup --docker gets the code and writes .env, then:
+#
+#   docker compose up --build                  http://localhost:8080
+#   docker compose run --rm attack             a harmless fake attack, to see something happen
+#   docker compose run --rm demo               the sample logs, once
+#
+# only the console is published, and only on this machine. the other services have no login of
+# their own and can only be reached from inside.
+
+name: aegoria
+
+x-pipeline: &pipeline
+  image: aegoria-ai
+  environment: &pipeline-env
+    AEGORIA_RUST_URL: http://engine:3000
+    AEGORIA_AI_URL: http://ai:5001
+    AEGORIA_DASHBOARD_URL: http://api:3001
+    AEGORIA_INGEST_TOKEN: ${AEGORIA_INGEST_TOKEN:?run ./aegoria setup --docker first}
+  healthcheck: { disable: true }
+  depends_on: &pipeline-needs
+    engine: { condition: service_healthy }
+    ai: { condition: service_healthy }
+    api: { condition: service_healthy }
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${AEGORIA_DB_PASSWORD:?run ./aegoria setup --docker first}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U postgres
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  engine:
+    image: aegoria-engine
+    build: ./aegoria-rust
+    environment:
+      AEGORIA_SYSLOG_PATH: /logs/syslog
+      AEGORIA_AUTHLOG_PATH: /logs/auth.log
+    # to watch this machine instead of the fake attack: AEGORIA_LOG_DIR=/var/log docker compose up
+    volumes: ["${AEGORIA_LOG_DIR:-./.run/live}:/logs:ro"]
+    restart: unless-stopped
+
+  ai:
+    image: aegoria-ai
+    build: ./ai-model
+    volumes: [model:/state]
+    restart: unless-stopped
+
+  api:
+    image: aegoria-api
+    build: { context: ./aegoria-monitoring-dashboard, target: api }
+    environment:
+      DB_HOST: db
+      DB_USER: postgres
+      DB_PASSWORD: ${AEGORIA_DB_PASSWORD}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AUTH_SECRET: ${AUTH_SECRET}
+      AEGORIA_INGEST_TOKEN: ${AEGORIA_INGEST_TOKEN}
+      AEGORIA_RUST_URL: http://engine:3000
+      AEGORIA_AI_URL: http://ai:5001
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  web:
+    image: aegoria-web
+    build: { context: ./aegoria-monitoring-dashboard, target: web }
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+
+  watch:
+    <<: *pipeline
+    command: python run_aegoria_demo.py --watch
+    restart: unless-stopped
+
+  attack:
+    image: python:3.13-slim
+    profiles: [tools]
+    command: python /simulate_attack.py /logs --speed 2
+    volumes:
+      - ./aegoria-rust/scripts/simulate_attack.py:/simulate_attack.py:ro
+      - ./.run/live:/logs
+
+  # the sample logs are inside the engine's image, so the report is made there and passed on
+  sample:
+    image: aegoria-engine
+    profiles: [tools]
+    entrypoint: ["sh", "-c", "aegoria-rust demo > /shared/report.json"]
+    user: "0"
+    volumes: [shared:/shared]
+    healthcheck: { disable: true }
+
+  demo:
+    <<: *pipeline
+    profiles: [tools]
+    command: python run_aegoria_demo.py --report-file /shared/report.json --no-pdf
+    volumes: [shared:/shared:ro]
+    depends_on:
+      <<: *pipeline-needs
+      sample: { condition: service_completed_successfully }
+
+volumes:
+  db:
+  model:
+  shared:

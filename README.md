@@ -1,43 +1,75 @@
 # aegoria
 
-aegoria is a small security telemetry pipeline. it reads system logs, flags suspicious activity, scores it with a couple of machine learning models, and stores the result in a dashboard where you can go through alerts and events. each run also produces a pdf report.
+aegoria reads system logs, works out when someone is attacking, and tells the story in one place: what happened, how far they got, the log lines that prove it, and what to do next. everything runs on your own machine. no cloud, no accounts, no api keys.
+
+![an incident in the console](https://raw.githubusercontent.com/aegoria/aegoria-monitoring-dashboard/main/docs/incident.png)
 
 we started it at silicon days 2026 (garageisep) and kept working on it afterwards. it is a student project, not a product, but every part of it runs and the parts talk to each other.
+
+## try it
+
+with docker, git and python:
+
+```bash
+git clone https://github.com/aegoria/.github.git aegoria && cd aegoria
+./aegoria setup --docker
+docker compose up --build -d
+docker compose run --rm attack
+```
+
+open http://localhost:8080 and sign in as `admin`, with the `ADMIN_PASSWORD` from the `.env` file that setup wrote. the last command writes a made up attack into a log file, line by line, and you can watch the incident grow. nothing is really attacked.
+
+without docker you need rust, node 20, python 3.10 and postgres:
+
+```bash
+./aegoria setup
+./aegoria up          # http://localhost:5173
+./aegoria attack
+```
+
+`./aegoria` on its own lists the other commands, like `demo`, `status`, `logs`, `test` and `down`. it works on mac and linux. on windows, use wsl or docker.
 
 ## how the pieces fit
 
 ```mermaid
 flowchart LR
-    logs[(system logs)] --> rust[aegoria-rust<br/>port 3000]
-    rust -- report --> ai[ai-model<br/>port 5001]
-    ai -- merged report --> api[dashboard api<br/>port 3001]
+    logs[(system logs)] --> rust[aegoria-rust<br/>what happened]
+    rust -- findings and incidents --> ai[ai-model<br/>how unusual it was]
+    ai -- merged report --> api[dashboard api]
     api --> db[(postgres)]
-    api --> web[console<br/>port 5173]
+    api -- live updates --> web[console]
     ai --> pdf[pdf report]
 ```
 
-- [aegoria-rust](https://github.com/aegoria/aegoria-rust) parses syslog and auth logs, looks for things like login bursts, privilege escalation and known offensive tools, and turns it all into a report with a risk score.
-- [ai-model](https://github.com/aegoria/ai-model) scores each event with an isolation forest and an online svm, checks it against a set of mitre att&ck rules, and raises alerts. it also holds the script that runs the whole pipeline.
-- [aegoria-monitoring-dashboard](https://github.com/aegoria/aegoria-monitoring-dashboard) stores reports in postgres and has the web console for reading them.
+| | what it does | built with |
+| :-- | :-- | :-- |
+| [aegoria-rust](https://github.com/aegoria/aegoria-rust) | reads syslog and auth logs, finds attacks with rules, and groups what belongs together into incidents | rust, axum |
+| [ai-model](https://github.com/aegoria/ai-model) | learns what is normal on the system and gives a second opinion on every finding. also runs the pipeline and writes the pdf | python, scikit-learn, fastapi |
+| [aegoria-monitoring-dashboard](https://github.com/aegoria/aegoria-monitoring-dashboard) | stores everything, and has the console for working on incidents | node, postgres, react |
 
-## running it locally
+three ideas hold it together:
 
-clone the three repos into the same folder, then start each service in its own terminal:
+**an attack is one incident, not forty alerts.** a port scan, 24 failed logins, one that worked and a new admin account are the same story if they come from the same place. the engine tells it as one, with the [mitre att&ck](https://attack.mitre.org) technique of every step.
+
+**rules decide, the model advises.** the rules are predictable and can be read. the model catches what nobody wrote a rule for, and always says why. it doesn't learn from anything a rule objected to, which makes it hard to teach it that an attack is normal.
+
+**the same log always gives the same result.** events, findings and incidents get ids computed from their content. that is why a log can be read twice, or followed live, without anything showing up twice.
+
+## watching real logs
+
+set `AEGORIA_SYSLOG_PATH` and `AEGORIA_AUTHLOG_PATH` in `.env` (with docker, `AEGORIA_LOG_DIR=/var/log`), start it, and run `./aegoria watch`. the user running it has to be allowed to read the files.
+
+before you rely on it: there is one operator account, the rules were written for our sample logs and common linux tools, and nobody has tested it on a busy production server.
+
+## working on it
+
+setup clones the three repos into this folder. each keeps its own history, tests and readme. this repo holds only what connects them.
 
 ```bash
-cd aegoria-rust && cargo run
-cd ai-model && python -m uvicorn drift_detector.api_server:app --port 5001
-cd aegoria-monitoring-dashboard && npm run setup && npm run dev:api
-cd aegoria-monitoring-dashboard && npm run dev:web
+./aegoria test        # the tests of all three
+./aegoria check       # sends the sample logs through the running system and verifies each step
+./aegoria update      # pull everything
 ```
-
-and run the pipeline:
-
-```bash
-cd ai-model && python run_aegoria_demo.py --demo
-```
-
-`--demo` uses the sample logs that ship with the rust engine, so you don't need real logs to try it. the dashboard and the pipeline script share a token (`AEGORIA_INGEST_TOKEN`); each repo's readme explains its own settings.
 
 ## team
 

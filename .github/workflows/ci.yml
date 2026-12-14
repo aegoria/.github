@@ -1,0 +1,56 @@
+# the three repos test themselves. this checks that their newest versions still work together
+name: together
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env:
+      DB_USER: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup update stable && rustup default stable
+      - run: ./aegoria setup
+      - run: ./aegoria up
+      - run: ./aegoria check
+      - run: ./aegoria attack --speed 5
+      - name: show what the services said
+        if: failure()
+        run: tail -n 50 .run/*.log
+      - run: ./aegoria down
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./aegoria setup --docker
+      - run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: the sample logs arrive in the dashboard
+        run: |
+          docker compose run --rm demo | tee demo.txt
+          grep "report #" demo.txt
+      - run: curl -fsS http://localhost:8080 | grep -q 'id="root"'
+      - if: failure()
+        run: docker compose logs --tail 50
