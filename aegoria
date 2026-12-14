@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""runs all of aegoria from one place. needs python 3.10+, rust, node 20+ and postgres, nothing else.
+
+  ./aegoria setup     clone what is missing, build everything, create passwords
+  ./aegoria up        start all services, then open http://localhost:5173
+  ./aegoria demo      analyze the sample logs once
+  ./aegoria attack    write a harmless fake attack into the logs and watch it arrive live
+  ./aegoria watch     keep analyzing the logs while this runs
+  ./aegoria status    what is running, and how it is doing
+  ./aegoria logs ai   the last output of a service (engine, ai, api, web, watch)
+  ./aegoria check     send the sample logs through the running system and verify every step
+  ./aegoria test      the tests of all three repos
+  ./aegoria update    pull the newest version of every repo
+  ./aegoria down      stop everything this script started
+
+mac and linux. on windows use wsl, or docker: ./aegoria setup --docker, then docker compose up
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+RUN = ROOT / ".run"
+LIVE = RUN / "live"
+ENV_FILE = ROOT / ".env"
+
+ENGINE, AI, DASHBOARD = ROOT / "aegoria-rust", ROOT / "ai-model", ROOT / "aegoria-monitoring-dashboard"
+BACKEND, FRONTEND = DASHBOARD / "backend", DASHBOARD / "frontend"
+GITHUB = "https://github.com/aegoria"
+PYTHON = AI / ".venv" / "bin" / "python"
+
+URLS = {
+    "engine": "http://127.0.0.1:3000/health",
+    "ai": "http://127.0.0.1:5001/health",
+    "api": "http://127.0.0.1:3001/health",
+    "web": "http://localhost:5173/",
+}
+
+
+# right after installing rust, open terminals do not know about it yet
+os.environ["PATH"] += os.pathsep + str(Path.home() / ".cargo" / "bin")
+
+
+class Stop(Exception):
+    """something the person at the keyboard has to fix. printed without a trace."""
+
+
+def say(name: str, text: str = "") -> None:
+    print(f"  {name:<10} {text}", flush=True)
+
+
+# settings ------------------------------------------------------------------
+
+
+def read_env() -> dict[str, str]:
+    if not ENV_FILE.is_file():
+        return {}
+    lines = (line.strip() for line in ENV_FILE.read_text(encoding="utf-8").splitlines())
+    pairs = (line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def settings() -> dict[str, str]:
+    """.env, with anything set in the shell on top."""
+    ours = read_env()
+    if not ours.get("AEGORIA_INGEST_TOKEN"):
+        raise Stop("run ./aegoria setup first")
+    env = {**ours, **os.environ}
+    env.setdefault("AEGORIA_SYSLOG_PATH", str(LIVE / "syslog"))
+    env.setdefault("AEGORIA_AUTHLOG_PATH", str(LIVE / "auth.log"))
+    return env
+
+
+def find_postgres_user() -> str | None:
+    """installers disagree on the first user's name: postgres on linux, your own with homebrew."""
+    if not shutil.which("psql"):
+        return None
+    for user in ("postgres", getpass.getuser()):
+        result = subprocess.run(
+            ["psql", "-w", "-h", "localhost", "-U", user, "-d", "postgres", "-Atc", "select 1"],
+            capture_output=True, env={"PGPASSWORD": "postgres", "PGCONNECT_TIMEOUT": "3", **os.environ},
+        )
+        if result.returncode == 0:
+            return user
+    return None
+
+
+def create_env() -> None:
+    if ENV_FILE.exists():
+        return
+    user = os.environ.get("DB_USER") or find_postgres_user()
+    ENV_FILE.touch(mode=0o600)
+    ENV_FILE.write_text(
+        "# written by ./aegoria setup, shared by all services. never commit this file\n\n"
+        f"ADMIN_USERNAME=admin\nADMIN_PASSWORD={secrets.token_urlsafe(12)}\n\n"
+        f"AUTH_SECRET={secrets.token_hex(32)}\nAEGORIA_INGEST_TOKEN={secrets.token_hex(24)}\n\n"
+        "# only for docker, where postgres runs in a container of its own\n"
+        f"AEGORIA_DB_PASSWORD={secrets.token_hex(16)}\n\n"
+        "# your own postgres, when running without docker\n"
+        + (f"DB_USER={user}\n" if user else "# DB_USER=postgres\n")
+        + "# DB_PASSWORD=postgres\n# DB_HOST=localhost\n# DB_PORT=5432\n\n"
+        "# real logs to watch. without these, ./aegoria attack provides some\n"
+        "# AEGORIA_SYSLOG_PATH=/var/log/syslog\n# AEGORIA_AUTHLOG_PATH=/var/log/auth.log\n",
+        encoding="utf-8",
+    )
+    say("settings", "created .env with new passwords")
+
+
+# processes -----------------------------------------------------------------
+
+
+def started_at(pid: int) -> str:
+    """when a process started. tells ours apart from a later one that got the same number."""
+    return subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True).stdout.strip()
+
+
+def running(name: str) -> int | None:
+    try:
+        record = json.loads((RUN / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return record["pid"] if started_at(record["pid"]) == record["started"] else None
+
+
+def start(name: str, command: list, cwd: Path, env: dict[str, str]) -> None:
+    if running(name):
+        return
+    RUN.mkdir(exist_ok=True)
+    with open(RUN / f"{name}.log", "w") as log:
+        process = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    (RUN / f"{name}.json").write_text(json.dumps({"pid": process.pid, "started": started_at(process.pid)}))
+
+
+def stop(name: str) -> bool:
+    pid = running(name)
+    if pid:
+        os.killpg(pid, signal.SIGTERM)
+        for _ in range(50):
+            if not running(name):
+                break
+            time.sleep(0.1)
+        else:
+            os.killpg(pid, signal.SIGKILL)
+    (RUN / f"{name}.json").unlink(missing_ok=True)
+    return bool(pid)
+
+
+def tail(name: str, lines: int = 15) -> str:
+    try:
+        return "\n".join((RUN / f"{name}.log").read_text(errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def call(url: str, body=None, headers: dict | None = None, method: str | None = None):
+    """(status, parsed json or text). (0, reason) when nobody answers."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data, {"Content-Type": "application/json", **(headers or {})}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            status, text = response.status, response.read().decode()
+    except urllib.error.HTTPError as error:
+        status, text = error.code, error.read().decode()
+    except OSError as error:
+        return 0, str(error)
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text
+
+
+def wait_for(name: str, seconds: int = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if call(URLS[name])[0] == 200:
+            say(name, f"up at {URLS[name].removesuffix('/health')}")
+            return
+        if not running(name):
+            break
+        time.sleep(0.3)
+    hint = ""
+    if name == "api" and call(URLS[name])[0] == 503:
+        hint = "\n\n  the api runs but cannot use postgres. is it started, and are the DB_ settings in .env right?"
+    raise Stop(f"{name} did not come up. its last words:\n\n{tail(name)}{hint}")
+
+
+# commands ------------------------------------------------------------------
+
+
+def run(command: list, cwd: Path, **options) -> None:
+    say("running", f"{' '.join(Path(c).name if os.sep in str(c) else str(c) for c in command)}  ({cwd.name})")
+    if subprocess.run([str(c) for c in command], cwd=cwd, **options).returncode != 0:
+        raise Stop(f"that failed in {cwd}")
+
+
+def cmd_setup(args) -> None:
+    tools = ["git"] if args.docker else ["git", "cargo", "node", "npm"]
+    if missing := [tool for tool in tools if not shutil.which(tool)]:
+        raise Stop(f"please install first: {', '.join(missing)}")
+    for repo in (ENGINE, AI, DASHBOARD):
+        if not repo.exists():
+            run(["git", "clone", "--quiet", f"{GITHUB}/{repo.name}.git"], ROOT)
+    create_env()
+    prepare_live()
+    if args.docker:
+        print("\n  ready. start with: docker compose up --build\n")
+        return
+    run(["cargo", "build", "--release", "--locked", "--quiet"], ENGINE)
+    if not PYTHON.exists():
+        run([sys.executable, "-m", "venv", ".venv"], AI)
+    if subprocess.run([PYTHON, "-m", "pip", "--version"], capture_output=True).returncode == 0:
+        run([PYTHON, "-m", "pip", "install", "--quiet", "-r", "requirements-dev.txt"], AI)
+    else:  # made by uv, which leaves pip out
+        run(["uv", "pip", "install", "--quiet", "--python", PYTHON, "-r", "requirements-dev.txt"], AI)
+    for folder in (BACKEND, FRONTEND):
+        run(["npm", "ci", "--silent", "--no-fund", "--no-audit"], folder)
+    print("\n  ready. start with: ./aegoria up\n")
+
+
+def prepare_live() -> None:
+    LIVE.mkdir(parents=True, exist_ok=True)
+    for name in ("syslog", "auth.log"):
+        (LIVE / name).touch()
+
+
+def cmd_up(_args) -> None:
+    env = settings()
+    prepare_live()
+    for path in (ENGINE / "target/release/aegoria-rust", PYTHON, BACKEND / "node_modules", FRONTEND / "node_modules"):
+        if not path.exists():
+            raise Stop(f"{path.relative_to(ROOT)} is missing, run ./aegoria setup")
+    for name, port in {"engine": 3000, "ai": 5001, "api": 3001, "web": 5173}.items():
+        with socket.socket() as probe:
+            if not running(name) and probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise Stop(f"port {port} is used by another program, {name} needs it")
+    start("engine", [ENGINE / "target/release/aegoria-rust"], ENGINE, env)
+    start("ai", [PYTHON, "-m", "uvicorn", "drift_detector.api_server:app", "--port", "5001"], AI, env)
+    start("api", ["node", "src/server.js"], BACKEND, env)
+    start("web", ["node", "node_modules/vite/bin/vite.js", "--strictPort"], FRONTEND, env)
+    for name in URLS:
+        wait_for(name)
+    print(f"\n  open http://localhost:5173 and sign in as {env.get('ADMIN_USERNAME', 'admin')}."
+          "\n  the password is ADMIN_PASSWORD in .env."
+          "\n  to see something there: ./aegoria demo, or ./aegoria attack\n")
+
+
+def pipeline(*arguments: str) -> list:
+    return [PYTHON, "run_aegoria_demo.py", *arguments]
+
+
+def need_running() -> dict[str, str]:
+    env = settings()
+    if down := [name for name in ("engine", "ai", "api") if call(URLS[name])[0] != 200]:
+        raise Stop(f"not running: {', '.join(down)}. start with ./aegoria up")
+    return env
+
+
+def cmd_demo(_args) -> None:
+    subprocess.run(pipeline("--demo"), cwd=AI, env=need_running())
+
+
+def cmd_watch(_args) -> None:
+    env = need_running()
+    if running("watch"):
+        raise Stop("already watching in the background, see ./aegoria logs watch")
+    try:
+        subprocess.run(pipeline("--watch"), cwd=AI, env=env)
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_attack(args) -> None:
+    env = need_running()
+    if Path(env["AEGORIA_SYSLOG_PATH"]).parent != LIVE:
+        raise Stop("the engine is watching real logs. the fake attack would not be seen, and must not end up in them")
+    start("watch", pipeline("--watch"), AI, env)
+    time.sleep(2)  # the engine only reports lines written after it started looking
+    print("\n  watch it arrive at http://localhost:5173/incidents\n")
+    subprocess.run([PYTHON, "scripts/simulate_attack.py", LIVE, "--speed", str(args.speed)], cwd=ENGINE)
+
+
+def cmd_status(_args) -> None:
+    for name, url in URLS.items():
+        status, body = call(url)
+        state = "up" if status == 200 else f"answers {status}" if status else "down"
+        extra = body.get("model") or body.get("version") or "" if isinstance(body, dict) else ""
+        say(name, f"{state:<10} {'started here' if running(name) else '':<13} {extra}")
+    say("watch", "following the logs" if running("watch") else "off")
+
+
+def cmd_logs(args) -> None:
+    print(tail(args.service, 60) or f"nothing from {args.service} yet")
+
+
+def cmd_down(_args) -> None:
+    stopped = [name for name in ("watch", "web", "api", "ai", "engine") if stop(name)]
+    say("stopped", ", ".join(stopped) or "nothing was running")
+
+
+def cmd_test(_args) -> None:
+    run(["cargo", "test", "--quiet", "--locked"], ENGINE)
+    run([PYTHON, "-m", "pytest", "-q"], AI)
+    # in a database of its own, called aegoria_test
+    run(["npm", "test", "--silent"], BACKEND, env={**read_env(), **os.environ})
+    run(["npm", "run", "--silent", "lint"], FRONTEND)
+    run(["npm", "run", "--silent", "build"], FRONTEND, stdout=subprocess.DEVNULL)
+    print("\n  everything passed\n")
+
+
+def cmd_update(_args) -> None:
+    for repo in (ROOT, ENGINE, AI, DASHBOARD):
+        run(["git", "pull", "--ff-only", "--quiet"], repo)
+    print("\n  now run ./aegoria setup to rebuild, and ./aegoria down && ./aegoria up to restart\n")
+
+
+def cmd_check(_args) -> None:
+    env = need_running()
+    api = "http://127.0.0.1:3001"
+
+    def expect(what: str, ok) -> None:
+        if not ok:
+            raise Stop(f"check failed: {what}")
+        say("ok", what)
+
+    status, login = call(f"{api}/auth/login", {"username": env.get("ADMIN_USERNAME", "admin"), "password": env["ADMIN_PASSWORD"]})
+    expect("sign in", status == 200)
+    auth = {"Authorization": f"Bearer {login['token']}"}
+    expect("strangers are kept out", call(f"{api}/incidents")[0] == 401)
+
+    result = subprocess.run(pipeline("--demo", "--no-pdf"), cwd=AI, env=env, capture_output=True, text=True)
+    expect("the pipeline runs", result.returncode == 0 and "report #" in result.stdout)
+    incidents = call(f"{api}/incidents?q=host takeover on web-prod-01".replace(" ", "%20"), headers=auth)[1]
+    expect("the attack in the sample logs is an incident", incidents["total"] == 1)
+    detail = call(f"{api}/incidents/{incidents['items'][0]['id']}", headers=auth)[1]
+    expect("with its evidence, alerts and advice", detail["events"] and detail["alerts"] and detail["recommendations"])
+    expect("and the model's opinion", detail["ai"] and detail["ai"]["model_agrees"])
+
+    before = call(f"{api}/dashboard/summary", headers=auth)[1]
+    subprocess.run(pipeline("--demo", "--no-pdf"), cwd=AI, env=env, capture_output=True)
+    after = call(f"{api}/dashboard/summary", headers=auth)[1]
+    expect("a second run stores a report", after["reports"] == before["reports"] + 1)
+    expect("but nothing twice", all(after[k] == before[k] for k in ("events", "alerts", "incidents")))
+    system = call(f"{api}/system", headers=auth)[1]
+    expect("all services see each other", all(system[k]["up"] for k in ("database", "engine", "ai")))
+    expect("the console is served", "<div id=\"root\">" in str(call(URLS["web"])[1]))
+    print("\n  everything works\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     usage="./aegoria <command>")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="command")
+    for name in ("setup", "up", "demo", "attack", "watch", "status", "logs", "check", "test", "update", "down"):
+        command = commands.add_parser(name)
+        command.set_defaults(run=globals()[f"cmd_{name}"])
+        if name == "setup":
+            command.add_argument("--docker", action="store_true", help="only prepare for docker compose")
+        if name == "attack":
+            command.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast")
+        if name == "logs":
+            command.add_argument("service", choices=["engine", "ai", "api", "web", "watch"])
+    args = parser.parse_args()
+    print()
+    try:
+        args.run(args)
+    except Stop as reason:
+        print(f"\n  {reason}\n", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

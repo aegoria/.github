@@ -1,44 +1,22 @@
 # aegoria
 
-aegoria is a small security telemetry pipeline. it reads system logs, flags suspicious activity, scores it with a couple of machine learning models, and stores the result in a dashboard where you can go through alerts and events. each run also produces a pdf report.
+aegoria reads system logs, works out when someone is attacking, and tells the story in one place: what happened, how far they got, the log lines that prove it, and what to do next. everything runs on your own machine.
 
-we started it at silicon days 2026 (garageisep) and kept working on it afterwards. it is a student project, not a product, but every part of it runs and the parts talk to each other.
+![an incident in the console](https://raw.githubusercontent.com/aegoria/aegoria-monitoring-dashboard/main/docs/incident.png)
 
-## how the pieces fit
+- [aegoria-rust](https://github.com/aegoria/aegoria-rust) reads the logs, finds attacks and groups them into incidents
+- [ai-model](https://github.com/aegoria/ai-model) learns what is normal and gives a second opinion on every finding
+- [aegoria-monitoring-dashboard](https://github.com/aegoria/aegoria-monitoring-dashboard) stores everything and has the console
 
-```mermaid
-flowchart LR
-    logs[(system logs)] --> rust[aegoria-rust<br/>port 3000]
-    rust -- report --> ai[ai-model<br/>port 5001]
-    ai -- merged report --> api[dashboard api<br/>port 3001]
-    api --> db[(postgres)]
-    api --> web[console<br/>port 5173]
-    ai --> pdf[pdf report]
-```
-
-- [aegoria-rust](https://github.com/aegoria/aegoria-rust) parses syslog and auth logs, looks for things like login bursts, privilege escalation and known offensive tools, and turns it all into a report with a risk score.
-- [ai-model](https://github.com/aegoria/ai-model) scores each event with an isolation forest and an online svm, checks it against a set of mitre att&ck rules, and raises alerts. it also holds the script that runs the whole pipeline.
-- [aegoria-monitoring-dashboard](https://github.com/aegoria/aegoria-monitoring-dashboard) stores reports in postgres and has the web console for reading them.
-
-## running it locally
-
-clone the three repos into the same folder, then start each service in its own terminal:
+to try all of it, with docker, git and python:
 
 ```bash
-cd aegoria-rust && cargo run
-cd ai-model && python -m uvicorn drift_detector.api_server:app --port 5001
-cd aegoria-monitoring-dashboard && npm run setup && npm run dev:api
-cd aegoria-monitoring-dashboard && npm run dev:web
+git clone https://github.com/aegoria/.github.git aegoria && cd aegoria
+./aegoria setup --docker
+docker compose up --build -d
+docker compose run --rm attack      # a made up attack, to watch arrive
 ```
 
-and run the pipeline:
+then open http://localhost:8080. [more about how it works](https://github.com/aegoria/.github#readme).
 
-```bash
-cd ai-model && python run_aegoria_demo.py --demo
-```
-
-`--demo` uses the sample logs that ship with the rust engine, so you don't need real logs to try it. the dashboard and the pipeline script share a token (`AEGORIA_INGEST_TOKEN`); each repo's readme explains its own settings.
-
-## team
-
-orlando, anshuman, jean-michel, jiahe and linfeng.
+a student project by orlando, anshuman, jean-michel, jiahe and linfeng, started at silicon days 2026 (garageisep).
