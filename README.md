@@ -1,4 +1,4 @@
-# aegoria
+## aegoria
 
 aegoria reads system logs, works out when someone is attacking, and tells the story in one place: what happened, how far they got, the log lines that prove it, and what to do next. everything runs on your own machine. no cloud, no accounts, no api keys.
 

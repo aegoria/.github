@@ -1,4 +1,6 @@
-# aegoria walkthrough
+created, written and tested by **Anshuman Krishna YADAV** and **Orlando KODJO**.
+
+## aegoria walkthrough
 
 a short tour of the whole project: how to start it, what each part does, and how to explain it.
 
