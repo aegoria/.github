@@ -7,7 +7,7 @@
 /testing/
 
 # written by ./aegoria: generated secrets, logs and process ids
-/.env
+.env*
 /.run/
 
 .DS_Store

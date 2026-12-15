@@ -6,6 +6,8 @@
   ./aegoria demo      analyze the sample logs once
   ./aegoria attack    write a harmless fake attack into the logs and watch it arrive live
   ./aegoria watch     keep analyzing the logs while this runs
+  ./aegoria import secrepo         a real server under attack, downloaded and checked first
+  ./aegoria import <path> --name x logs from another machine. --remove x takes them out again
   ./aegoria status    what is running, and how it is doing
   ./aegoria logs ai   the last output of a service (engine, ai, api, web, watch)
   ./aegoria check     send the sample logs through the running system and verify every step
@@ -20,8 +22,12 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import gzip
+import hashlib
+import io
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -48,6 +54,20 @@ URLS = {
     "ai": "http://127.0.0.1:5001/health",
     "api": "http://127.0.0.1:3001/health",
     "web": "http://localhost:5173/",
+}
+
+
+# real logs that are free to use. each is pinned to a checksum, so a changed file is never imported
+DATASETS = {
+    "secrepo": {
+        "url": "https://www.secrepo.com/auth.log/auth.log.gz",
+        "sha256": "b963369529d0ccda482d373d08fef44eda0f212dd6d8f93906d11f02f830e429",
+        "file": "auth.log",
+        "year": 2014,
+        "max_bytes": 20_000_000,
+        "about": "an internet facing server in december 2014: 86,839 lines, mostly strangers guessing passwords",
+        "terms": "security repo by mike sconzo, cc by 4.0, https://www.secrepo.com",
+    },
 }
 
 
@@ -294,6 +314,69 @@ def cmd_attack(args) -> None:
     subprocess.run([PYTHON, "scripts/simulate_attack.py", LIVE, "--speed", str(args.speed)], cwd=ENGINE)
 
 
+def fetch_dataset(name: str) -> Path:
+    """downloads once, checks the checksum, unpacks with a size limit. returns the log file."""
+    dataset = DATASETS[name]
+    folder = RUN / "datasets" / name
+    target = folder / dataset["file"]
+    if target.is_file():
+        return target
+    folder.mkdir(parents=True, exist_ok=True)
+    say("download", dataset["url"])
+    try:
+        with urllib.request.urlopen(dataset["url"], timeout=60) as response:
+            packed = response.read(dataset["max_bytes"] + 1)
+    except OSError as error:
+        raise Stop(f"could not download {name}: {error}")
+    if hashlib.sha256(packed).hexdigest() != dataset["sha256"]:
+        raise Stop(f"{name} is not the file it should be (checksum differs), so it was not imported")
+    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as unpacked:
+        text = unpacked.read(dataset["max_bytes"] + 1)
+    if len(text) > dataset["max_bytes"]:
+        raise Stop(f"{name} unpacks to more than expected, so it was not imported")
+    partial = target.with_suffix(".part")
+    partial.write_bytes(text)
+    partial.replace(target)
+    return target
+
+
+def cmd_import(args) -> None:
+    env = need_running()
+    if args.remove:
+        status, login = call("http://127.0.0.1:3001/auth/login",
+                             {"username": env.get("ADMIN_USERNAME", "admin"), "password": env["ADMIN_PASSWORD"]})
+        if status != 200:
+            raise Stop("could not sign in to the dashboard api with the account in .env")
+        status, body = call(f"http://127.0.0.1:3001/imports/{args.remove}", method="DELETE",
+                            headers={"Authorization": f"Bearer {login['token']}"})
+        if status == 404:
+            raise Stop(f"nothing was imported as {args.remove}")
+        if status != 200:
+            raise Stop(f"the dashboard refused: {body}")
+        say("removed", f"{args.remove}: {body['incidents']} incidents, and the events and alerts of {body['reports']} reports")
+        return
+    if not args.what:
+        raise Stop("say what to import: " + ", ".join(DATASETS) + ", or a log file or folder with --name")
+    year = args.year
+    if args.what in DATASETS:
+        dataset = DATASETS[args.what]
+        name, paths, year = args.what, [fetch_dataset(args.what)], year or dataset["year"]
+        say("about", dataset["about"])
+        say("terms", dataset["terms"])
+    else:
+        paths = [Path(args.what).expanduser().resolve()]
+        if not paths[0].exists():
+            raise Stop(f"no such file or folder: {args.what}")
+        name = args.name or ""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+            raise Stop("give imported logs a short name with --name, lowercase letters, digits and dashes")
+    command = pipeline("--logs", *paths, "--source", name, "--no-pdf") + (["--year", str(year)] if year else [])
+    if subprocess.run(command, cwd=AI, env=env).returncode != 0:
+        raise Stop("the import did not finish")
+    print(f"\n  open http://localhost:5173/incidents?source={name}&kind=all&status=all"
+          f"\n  to take it out again: ./aegoria import --remove {name}\n")
+
+
 def cmd_status(_args) -> None:
     for name, url in URLS.items():
         status, body = call(url)
@@ -344,11 +427,17 @@ def cmd_check(_args) -> None:
 
     result = subprocess.run(pipeline("--demo", "--no-pdf"), cwd=AI, env=env, capture_output=True, text=True)
     expect("the pipeline runs", result.returncode == 0 and "report #" in result.stdout)
-    incidents = call(f"{api}/incidents?q=host takeover on web-prod-01".replace(" ", "%20"), headers=auth)[1]
-    expect("the attack in the sample logs is an incident", incidents["total"] == 1)
-    detail = call(f"{api}/incidents/{incidents['items'][0]['id']}", headers=auth)[1]
+    report = int(re.search(r"report #(\d+)", result.stdout).group(1))
+    # an earlier ./aegoria attack leaves a takeover of its own, so only this report's counts
+    found = call(f"{api}/incidents?q=host%20takeover%20on%20web-prod-01", headers=auth)[1]["items"]
+    takeover = [i for i in found if i["report_id"] == report]
+    expect("the attack in the sample logs is an incident", len(takeover) == 1)
+    detail = call(f"{api}/incidents/{takeover[0]['id']}", headers=auth)[1]
     expect("with its evidence, alerts and advice", detail["events"] and detail["alerts"] and detail["recommendations"])
     expect("and the model's opinion", detail["ai"] and detail["ai"]["model_agrees"])
+    expect("and real attacks that did the same", detail["similar_cases"] and detail["similar_cases"][0]["shared"])
+    address = takeover[0]["source_ips"][0]
+    expect("the attacker's address has a page", call(f"{api}/addresses/{address}", headers=auth)[1].get("successes", 0) > 0)
 
     before = call(f"{api}/dashboard/summary", headers=auth)[1]
     subprocess.run(pipeline("--demo", "--no-pdf"), cwd=AI, env=env, capture_output=True)
@@ -365,13 +454,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      usage="./aegoria <command>")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
-    for name in ("setup", "up", "demo", "attack", "watch", "status", "logs", "check", "test", "update", "down"):
+    for name in ("setup", "up", "demo", "attack", "watch", "import", "status", "logs", "check", "test", "update", "down"):
         command = commands.add_parser(name)
         command.set_defaults(run=globals()[f"cmd_{name}"])
         if name == "setup":
             command.add_argument("--docker", action="store_true", help="only prepare for docker compose")
         if name == "attack":
             command.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast")
+        if name == "import":
+            command.add_argument("what", nargs="?", help=f"{', '.join(DATASETS)}, or a log file or folder")
+            command.add_argument("--name", help="for your own logs: what to call them in the dashboard")
+            command.add_argument("--year", type=int, help="the year of the newest line, for old logs")
+            command.add_argument("--remove", metavar="NAME", help="take an import out of the dashboard again")
         if name == "logs":
             command.add_argument("service", choices=["engine", "ai", "api", "web", "watch"])
     args = parser.parse_args()
