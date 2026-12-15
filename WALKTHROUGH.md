@@ -62,7 +62,7 @@ flowchart LR
 ## 4. the pipeline, step by step
 
 1. **a log line comes in.** for example `Failed password for root from 203.0.113.66`.
-2. **the engine turns it into an event**: time, host, user, address, what kind of thing happened.
+2. **the engine turns it into an event**: time, host, user, address, what happened.
 3. **rules look at all events in time order** and raise **findings**. 24 failed logins from one address are one finding: "brute force".
 4. **findings that belong together become one incident.** a port scan, the guessing, the login that worked and the new admin account are one attack, not four alerts.
 5. **every finding gets a mitre att&ck technique**, the shared language of security people. brute force is T1110.
