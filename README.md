@@ -65,7 +65,7 @@ to see what it makes of a real server, `./aegoria import secrepo` downloads the 
 
 the console also knows what attacks really look like, from [mitre att&ck](https://attack.mitre.org) 20.1: 54 investigated attacks, 174 groups behind attacks, 841 pieces of malware and tools, and the 1,699 published reports they come from. **investigate** on an incident uses all of it: it checks in the logs whether anyone got in and whether the address was one the account always uses, gives a first opinion with its reasons, says what attackers who did the same went on to do, and turns the advice into a checklist that ends in a verdict.
 
-[WALKTHROUGH.md](WALKTHROUGH.md) explains the whole project step by step, and each repo has one of its own.
+[WALKTHROUGH.md](WALKTHROUGH.md) explains the whole project step by step, and [list-of-features.md](list-of-features.md) lists everything it can do. each repo has both for its own part.
 
 before you rely on it: there is one operator account, the rules were written for sample logs, one public dataset and common linux tools, and nobody has tested it on a busy production server.
 
