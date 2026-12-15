@@ -61,9 +61,11 @@ set `AEGORIA_SYSLOG_PATH` and `AEGORIA_AUTHLOG_PATH` in `.env` (with docker, `AE
 
 ## real attacks
 
-to see what it makes of a real server, `./aegoria import secrepo` downloads the auth log that [security repo](https://www.secrepo.com) published of a server on the internet in december 2014 (86,839 lines, cc by 4.0, mike sconzo), checks it against a pinned checksum, and runs it through everything. it is mostly strangers guessing passwords, and the engine puts them into a few background incidents per day instead of hundreds of attacks. logs of your own come in the same way, with `./aegoria import <file or folder> --name <name>`. imports are tagged, the model does not learn from them, and `./aegoria import --remove <name>` takes them out again without touching anything else.
+to see what it makes of a real server, `./aegoria import secrepo` downloads the auth log that [security repo](https://www.secrepo.com) published of a server on the internet in december 2014 (86,839 lines, cc by 4.0, mike sconzo), checks it against a pinned checksum, and runs it through everything. it is mostly strangers guessing passwords, and the engine puts them into a few background incidents per day instead of hundreds of attacks. two more real logs come from [loghub](https://zenodo.org/records/8196385) (cc by 4.0): `loghub-ssh`, four weeks of a lab's ssh server (655,146 lines), and `loghub-linux`, nine months of an old linux server. logs of your own come in the same way, with `./aegoria import <file or folder> --name <name>`. imports are tagged, the model does not learn from them, and `./aegoria import --remove <name>` takes them out again without touching anything else.
 
-the console also knows 54 attacks that really happened, from [mitre att&ck](https://attack.mitre.org) 20.1: every incident shows the published cases that used the same techniques, and what came next in them.
+the console also knows what attacks really look like, from [mitre att&ck](https://attack.mitre.org) 20.1: 54 investigated attacks, 174 groups behind attacks, 841 pieces of malware and tools, and the 1,699 published reports they come from. **investigate** on an incident uses all of it: it checks in the logs whether anyone got in and whether the address was one the account always uses, gives a first opinion with its reasons, says what attackers who did the same went on to do, and turns the advice into a checklist that ends in a verdict.
+
+[WALKTHROUGH.md](WALKTHROUGH.md) explains the whole project step by step, and each repo has one of its own.
 
 before you rely on it: there is one operator account, the rules were written for sample logs, one public dataset and common linux tools, and nobody has tested it on a busy production server.
 

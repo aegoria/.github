@@ -7,6 +7,7 @@
   ./aegoria attack    write a harmless fake attack into the logs and watch it arrive live
   ./aegoria watch     keep analyzing the logs while this runs
   ./aegoria import secrepo         a real server under attack, downloaded and checked first
+                                   also loghub-ssh and loghub-linux
   ./aegoria import <path> --name x logs from another machine. --remove x takes them out again
   ./aegoria status    what is running, and how it is doing
   ./aegoria logs ai   the last output of a service (engine, ai, api, web, watch)
@@ -25,6 +26,7 @@ import getpass
 import gzip
 import hashlib
 import io
+import tarfile
 import json
 import os
 import re
@@ -67,6 +69,26 @@ DATASETS = {
         "max_bytes": 20_000_000,
         "about": "an internet facing server in december 2014: 86,839 lines, mostly strangers guessing passwords",
         "terms": "security repo by mike sconzo, cc by 4.0, https://www.secrepo.com",
+    },
+    "loghub-ssh": {
+        "url": "https://zenodo.org/records/8196385/files/SSH.tar.gz?download=1",
+        "sha256": "296610a35773f58b7c295e5407fc5ccdf48beb3c544fc14a6309addf904a2712",
+        "member": "SSH.log",
+        "file": "SSH.log",
+        "year": 2018,
+        "max_bytes": 80_000_000,
+        "about": "a lab's ssh server over four weeks, december 2017 to january 2018: 655,146 lines",
+        "terms": "loghub, zhu et al., cc by 4.0, https://zenodo.org/records/8196385",
+    },
+    "loghub-linux": {
+        "url": "https://zenodo.org/records/8196385/files/Linux.tar.gz?download=1",
+        "sha256": "7e1f820d8d45ae086032e515d9ce8d079a102a9b37dcff5b41a8e60b1f857820",
+        "member": "Linux.log",
+        "file": "Linux.log",
+        "year": 2006,
+        "max_bytes": 5_000_000,
+        "about": "a linux server's system log from june 2005 to february 2006: 25,567 lines",
+        "terms": "loghub, zhu et al., cc by 4.0, https://zenodo.org/records/8196385",
     },
 }
 
@@ -330,8 +352,16 @@ def fetch_dataset(name: str) -> Path:
         raise Stop(f"could not download {name}: {error}")
     if hashlib.sha256(packed).hexdigest() != dataset["sha256"]:
         raise Stop(f"{name} is not the file it should be (checksum differs), so it was not imported")
-    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as unpacked:
-        text = unpacked.read(dataset["max_bytes"] + 1)
+    if "member" in dataset:
+        # one file out of a tar archive, and only if it is a plain file of a sane size
+        with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as archive:
+            member = archive.getmember(dataset["member"])
+            if not member.isfile() or member.size > dataset["max_bytes"]:
+                raise Stop(f"{name} does not hold the file it should, so it was not imported")
+            text = archive.extractfile(member).read(dataset["max_bytes"] + 1)
+    else:
+        with gzip.GzipFile(fileobj=io.BytesIO(packed)) as unpacked:
+            text = unpacked.read(dataset["max_bytes"] + 1)
     if len(text) > dataset["max_bytes"]:
         raise Stop(f"{name} unpacks to more than expected, so it was not imported")
     partial = target.with_suffix(".part")
@@ -437,6 +467,8 @@ def cmd_check(_args) -> None:
     expect("and the model's opinion", detail["ai"] and detail["ai"]["model_agrees"])
     expect("and real attacks that did the same", detail["similar_cases"] and detail["similar_cases"][0]["shared"])
     address = takeover[0]["source_ips"][0]
+    checks = call(f"{api}/incidents/{takeover[0]['id']}/investigation", headers=auth)[1]
+    expect("investigating finds who got in", any(g["username"] == "backup" for g in checks.get("got_in", [])))
     expect("the attacker's address has a page", call(f"{api}/addresses/{address}", headers=auth)[1].get("successes", 0) > 0)
 
     before = call(f"{api}/dashboard/summary", headers=auth)[1]
