@@ -143,13 +143,19 @@ def find_postgres_user() -> str | None:
 
 def create_env() -> None:
     if ENV_FILE.exists():
+        # from before the services asked each other for a token
+        if not read_env().get("AEGORIA_SERVICE_TOKEN"):
+            with open(ENV_FILE, "a", encoding="utf-8", newline="\n") as env:
+                env.write(f"\n# added by a newer ./aegoria setup\nAEGORIA_SERVICE_TOKEN={secrets.token_hex(24)}\n")
+            say("settings", "added AEGORIA_SERVICE_TOKEN to .env")
         return
     user = os.environ.get("DB_USER") or find_postgres_user()
     ENV_FILE.touch(mode=0o600)
     ENV_FILE.write_text(
         "# written by ./aegoria setup, shared by all services. never commit this file\n\n"
         f"ADMIN_USERNAME=admin\nADMIN_PASSWORD={secrets.token_urlsafe(12)}\n\n"
-        f"AUTH_SECRET={secrets.token_hex(32)}\nAEGORIA_INGEST_TOKEN={secrets.token_hex(24)}\n\n"
+        f"AUTH_SECRET={secrets.token_hex(32)}\nAEGORIA_INGEST_TOKEN={secrets.token_hex(24)}\n"
+        f"AEGORIA_SERVICE_TOKEN={secrets.token_hex(24)}\n\n"
         "# only for docker, where postgres runs in a container of its own\n"
         f"AEGORIA_DB_PASSWORD={secrets.token_hex(16)}\n\n"
         "# your own postgres, when running without docker\n"
