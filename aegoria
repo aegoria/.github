@@ -257,13 +257,22 @@ def run(command: list, cwd: Path, **options) -> None:
         raise Stop(f"that failed in {cwd}")
 
 
+def clone(repo: Path, branch: str | None) -> None:
+    url = f"{GITHUB}/{repo.name}.git"
+    # work on one thing often needs a branch in some of the repos only
+    if branch and subprocess.run(["git", "clone", "--quiet", "--branch", branch, url], cwd=ROOT, capture_output=True).returncode == 0:
+        say("cloned", f"{repo.name}, branch {branch}")
+    else:
+        run(["git", "clone", "--quiet", url], ROOT)
+
+
 def cmd_setup(args) -> None:
     tools = ["git"] if args.docker else ["git", "cargo", "node", "npm"]
     if missing := [tool for tool in tools if not shutil.which(tool)]:
         raise Stop(f"please install first: {', '.join(missing)}")
     for repo in (ENGINE, AI, DASHBOARD):
         if not repo.exists():
-            run(["git", "clone", "--quiet", f"{GITHUB}/{repo.name}.git"], ROOT)
+            clone(repo, args.branch)
     create_env()
     prepare_live()
     if args.docker:
@@ -514,6 +523,7 @@ def main() -> int:
         command.set_defaults(run=globals()[f"cmd_{name}"])
         if name == "setup":
             command.add_argument("--docker", action="store_true", help="only prepare for docker compose")
+            command.add_argument("--branch", help="clone this branch of every repo that has it")
         if name == "attack":
             command.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast")
         if name == "import":

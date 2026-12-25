@@ -2,7 +2,7 @@
 name: together
 on:
   push:
-    branches: [main]
+    branches: [main, "evolve/**"]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
@@ -33,7 +33,8 @@ jobs:
         with:
           node-version: 22
       - run: rustup update stable && rustup default stable
-      - run: ./aegoria setup
+      # the other repos from the same branch, where they have it
+      - run: ./aegoria setup --branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
       - run: ./aegoria up
       - run: ./aegoria check
       - run: ./aegoria attack --speed 5
@@ -45,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: ./aegoria setup --docker
+      - run: ./aegoria setup --docker --branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
       - run: docker compose up --build --detach --wait --wait-timeout 180
       - name: the sample logs arrive in the dashboard
         run: |

@@ -79,7 +79,7 @@ before you rely on it: the rules were written for sample logs, one public datase
 
 ## working on it
 
-setup clones the three repos into this folder. each keeps its own history, tests and readme. this repo holds only what connects them.
+setup clones the three repos into this folder. each keeps its own history, tests and readme. this repo holds only what connects them. to try something that is not merged yet, `./aegoria setup --branch <name>` takes that branch of every repo that has it.
 
 ```bash
 ./aegoria test        # the tests of all three
