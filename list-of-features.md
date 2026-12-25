@@ -66,6 +66,13 @@ the `./aegoria` script in this repo runs the whole project, so nobody has to rem
 - a checklist where every step is recorded with who did it, ending in a verdict
 - a blocklist of addresses that kept failing, ready to download
 
+### working together
+
+- everybody has an account: readers see everything, analysts work on incidents, admins also look after accounts
+- a second factor for whoever wants one, and a warning when somebody had the right password but no right code
+- wrong passwords slow a guesser down without locking anyone else out
+- a record of who did what, which the console can add to but not change
+
 ## knowing what attacks look like
 
 - the techniques, defenses, real attacks, groups and tools of mitre att&ck 20.1, built into the console
@@ -82,7 +89,7 @@ the `./aegoria` script in this repo runs the whole project, so nobody has to rem
 
 ## safety and privacy
 
-- everything runs on your own machine: no cloud, no accounts, no api keys
+- everything runs on your own machine: no cloud, nothing to sign up for, no api keys
 - the services listen on localhost only
 - the console needs a sign in, and the pipeline needs a shared token to send reports
 - public screenshots and sample data only use addresses reserved for documentation

@@ -68,6 +68,9 @@ services:
       AEGORIA_SERVICE_TOKEN: *service-token
       AEGORIA_RUST_URL: http://engine:3000
       AEGORIA_AI_URL: http://ai:5001
+      # wrong passwords are counted for the address they come from. the web server below passes it on, and this is
+      # the network it does that from
+      TRUST_PROXY: uniquelocal
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
 

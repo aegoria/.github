@@ -1,6 +1,6 @@
 ## aegoria
 
-aegoria reads system logs, works out when someone is attacking, and tells the story in one place: what happened, how far they got, the log lines that prove it, and what to do next. everything runs on your own machine. no cloud, no accounts, no api keys.
+aegoria reads system logs, works out when someone is attacking, and tells the story in one place: what happened, how far they got, the log lines that prove it, and what to do next. everything runs on your own machine. no cloud, nothing to sign up for, no api keys.
 
 ![an incident in the console](https://raw.githubusercontent.com/aegoria/aegoria-monitoring-dashboard/main/docs/incident.png)
 
@@ -59,6 +59,14 @@ three ideas hold it together:
 
 set `AEGORIA_SYSLOG_PATH` and `AEGORIA_AUTHLOG_PATH` in `.env` (with docker, `AEGORIA_LOG_DIR=/var/log`), start it, and run `./aegoria watch`. the user running it has to be allowed to read the files.
 
+## with others
+
+the account from `.env` is an admin. on the **team** page it adds everybody else, as a reader, an analyst or another admin, and they choose their own password with a link.
+
+the console is only published on this machine. to open it to others, put something that speaks https in front of it, such as caddy, or passwords travel readable.
+
+wrong passwords are counted for the address they come from, so that nobody can lock a colleague out. docker desktop, on mac and windows, hides that address even from the console's own web server, and so does a proxy on the same machine. everybody counts as one place then: after 20 wrong passwords in a quarter of an hour, browsers that never signed in before have to wait. the ones that did are told apart by a token of their own, and still get in.
+
 ## real attacks
 
 to see what it makes of a real server, `./aegoria import secrepo` downloads the auth log that [security repo](https://www.secrepo.com) published of a server on the internet in december 2014 (86,839 lines, cc by 4.0, mike sconzo), checks it against a pinned checksum, and runs it through everything. it is mostly strangers guessing passwords, and the engine puts them into a few background incidents per day instead of hundreds of attacks. two more real logs come from [loghub](https://zenodo.org/records/8196385) (cc by 4.0): `loghub-ssh`, four weeks of a lab's ssh server (655,146 lines), and `loghub-linux`, nine months of an old linux server. logs of your own come in the same way, with `./aegoria import <file or folder> --name <name>`. imports are tagged, the model does not learn from them, and `./aegoria import --remove <name>` takes them out again without touching anything else.
@@ -67,7 +75,7 @@ the console also knows what attacks really look like, from [mitre att&ck](https:
 
 [WALKTHROUGH.md](WALKTHROUGH.md) explains the whole project step by step, and [list-of-features.md](list-of-features.md) lists everything it can do. each repo has both for its own part.
 
-before you rely on it: there is one operator account, the rules were written for sample logs, one public dataset and common linux tools, and nobody has tested it on a busy production server.
+before you rely on it: the rules were written for sample logs, one public dataset and common linux tools, and nobody has tested it on a busy production server.
 
 ## working on it
 
