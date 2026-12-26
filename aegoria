@@ -51,10 +51,11 @@ BACKEND, FRONTEND = DASHBOARD / "backend", DASHBOARD / "frontend"
 GITHUB = "https://github.com/aegoria"
 PYTHON = AI / ".venv" / "bin" / "python"
 
+API = "http://127.0.0.1:3001"
 URLS = {
     "engine": "http://127.0.0.1:3000/health",
     "ai": "http://127.0.0.1:5001/health",
-    "api": "http://127.0.0.1:3001/health",
+    "api": f"{API}/health",
     "web": "http://localhost:5173/",
 }
 
@@ -143,13 +144,19 @@ def find_postgres_user() -> str | None:
 
 def create_env() -> None:
     if ENV_FILE.exists():
+        # from before the services asked each other for a token
+        if not read_env().get("AEGORIA_SERVICE_TOKEN"):
+            with open(ENV_FILE, "a", encoding="utf-8", newline="\n") as env:
+                env.write(f"\n# added by a newer ./aegoria setup\nAEGORIA_SERVICE_TOKEN={secrets.token_hex(24)}\n")
+            say("settings", "added AEGORIA_SERVICE_TOKEN to .env")
         return
     user = os.environ.get("DB_USER") or find_postgres_user()
     ENV_FILE.touch(mode=0o600)
     ENV_FILE.write_text(
         "# written by ./aegoria setup, shared by all services. never commit this file\n\n"
         f"ADMIN_USERNAME=admin\nADMIN_PASSWORD={secrets.token_urlsafe(12)}\n\n"
-        f"AUTH_SECRET={secrets.token_hex(32)}\nAEGORIA_INGEST_TOKEN={secrets.token_hex(24)}\n\n"
+        f"AUTH_SECRET={secrets.token_hex(32)}\nAEGORIA_INGEST_TOKEN={secrets.token_hex(24)}\n"
+        f"AEGORIA_SERVICE_TOKEN={secrets.token_hex(24)}\n\n"
         "# only for docker, where postgres runs in a container of its own\n"
         f"AEGORIA_DB_PASSWORD={secrets.token_hex(16)}\n\n"
         "# your own postgres, when running without docker\n"
@@ -250,13 +257,22 @@ def run(command: list, cwd: Path, **options) -> None:
         raise Stop(f"that failed in {cwd}")
 
 
+def clone(repo: Path, branch: str | None) -> None:
+    url = f"{GITHUB}/{repo.name}.git"
+    # work on one thing often needs a branch in some of the repos only
+    if branch and subprocess.run(["git", "clone", "--quiet", "--branch", branch, url], cwd=ROOT, capture_output=True).returncode == 0:
+        say("cloned", f"{repo.name}, branch {branch}")
+    else:
+        run(["git", "clone", "--quiet", url], ROOT)
+
+
 def cmd_setup(args) -> None:
     tools = ["git"] if args.docker else ["git", "cargo", "node", "npm"]
     if missing := [tool for tool in tools if not shutil.which(tool)]:
         raise Stop(f"please install first: {', '.join(missing)}")
     for repo in (ENGINE, AI, DASHBOARD):
         if not repo.exists():
-            run(["git", "clone", "--quiet", f"{GITHUB}/{repo.name}.git"], ROOT)
+            clone(repo, args.branch)
     create_env()
     prepare_live()
     if args.docker:
@@ -310,6 +326,25 @@ def need_running() -> dict[str, str]:
     if down := [name for name in ("engine", "ai", "api") if call(URLS[name])[0] != 200]:
         raise Stop(f"not running: {', '.join(down)}. start with ./aegoria up")
     return env
+
+
+def sign_in(env: dict[str, str]) -> dict[str, str]:
+    """the header of a session for the admin from .env, who may have a second factor by now."""
+    account = {"username": env.get("ADMIN_USERNAME", "admin"), "password": env["ADMIN_PASSWORD"]}
+    status, answer = call(f"{API}/auth/login", account)
+    if isinstance(answer, dict) and answer.get("needs") == "code":
+        try:
+            code = input("  code from the authenticator app: ")
+        except EOFError:
+            raise Stop(f"{account['username']} has a second factor, run this where you can type the code")
+        status, answer = call(f"{API}/auth/login", {**account, "code": code})
+    if status != 200:
+        raise Stop(f"could not sign in with the account in .env: {answer['error'] if isinstance(answer, dict) else answer}")
+    return {"Authorization": f"Bearer {answer['token']}"}
+
+
+def sign_out(auth: dict[str, str]) -> None:
+    call(f"{API}/auth/logout", {}, auth)
 
 
 def cmd_demo(_args) -> None:
@@ -373,12 +408,9 @@ def fetch_dataset(name: str) -> Path:
 def cmd_import(args) -> None:
     env = need_running()
     if args.remove:
-        status, login = call("http://127.0.0.1:3001/auth/login",
-                             {"username": env.get("ADMIN_USERNAME", "admin"), "password": env["ADMIN_PASSWORD"]})
-        if status != 200:
-            raise Stop("could not sign in to the dashboard api with the account in .env")
-        status, body = call(f"http://127.0.0.1:3001/imports/{args.remove}", method="DELETE",
-                            headers={"Authorization": f"Bearer {login['token']}"})
+        auth = sign_in(env)
+        status, body = call(f"{API}/imports/{args.remove}", method="DELETE", headers=auth)
+        sign_out(auth)
         if status == 404:
             raise Stop(f"nothing was imported as {args.remove}")
         if status != 200:
@@ -443,16 +475,15 @@ def cmd_update(_args) -> None:
 
 def cmd_check(_args) -> None:
     env = need_running()
-    api = "http://127.0.0.1:3001"
+    api = API
 
     def expect(what: str, ok) -> None:
         if not ok:
             raise Stop(f"check failed: {what}")
         say("ok", what)
 
-    status, login = call(f"{api}/auth/login", {"username": env.get("ADMIN_USERNAME", "admin"), "password": env["ADMIN_PASSWORD"]})
-    expect("sign in", status == 200)
-    auth = {"Authorization": f"Bearer {login['token']}"}
+    auth = sign_in(env)
+    say("ok", "sign in")
     expect("strangers are kept out", call(f"{api}/incidents")[0] == 401)
 
     result = subprocess.run(pipeline("--demo", "--no-pdf"), cwd=AI, env=env, capture_output=True, text=True)
@@ -479,6 +510,7 @@ def cmd_check(_args) -> None:
     system = call(f"{api}/system", headers=auth)[1]
     expect("all services see each other", all(system[k]["up"] for k in ("database", "engine", "ai")))
     expect("the console is served", "<div id=\"root\">" in str(call(URLS["web"])[1]))
+    sign_out(auth)
     print("\n  everything works\n")
 
 
@@ -491,6 +523,7 @@ def main() -> int:
         command.set_defaults(run=globals()[f"cmd_{name}"])
         if name == "setup":
             command.add_argument("--docker", action="store_true", help="only prepare for docker compose")
+            command.add_argument("--branch", help="clone this branch of every repo that has it")
         if name == "attack":
             command.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast")
         if name == "import":

@@ -2,7 +2,7 @@
 name: together
 on:
   push:
-    branches: [main]
+    branches: [main, "evolve/**"]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
@@ -25,15 +25,16 @@ jobs:
     env:
       DB_USER: postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: rustup update stable && rustup default stable
-      - run: ./aegoria setup
+      # the other repos from the same branch, where they have it
+      - run: ./aegoria setup --branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
       - run: ./aegoria up
       - run: ./aegoria check
       - run: ./aegoria attack --speed 5
@@ -44,8 +45,8 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: ./aegoria setup --docker
+      - uses: actions/checkout@v7
+      - run: ./aegoria setup --docker --branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
       - run: docker compose up --build --detach --wait --wait-timeout 180
       - name: the sample logs arrive in the dashboard
         run: |

@@ -15,7 +15,7 @@ docker compose up --build -d
 docker compose run --rm attack      # a made up attack, written into a log file line by line
 ```
 
-open **http://localhost:8080** and sign in as `admin`. the password is `ADMIN_PASSWORD` in the `.env` file.
+open **http://localhost:8080** and sign in as `admin`. the password is `ADMIN_PASSWORD` in the `.env` file. for everybody else, add an account on the **team** page.
 
 without docker (needs rust, node 20, python 3.10 and postgres):
 
@@ -115,6 +115,8 @@ the same log always gives the same ids. that is why reading a log twice, or foll
 | addresses | everyone who logged in or tried to, plus a blocklist to download |
 | logs, devices, reports | the raw events, the machines, and every pipeline run |
 | system | whether every part is up, the model's health, imports, data sources |
+| team | who may sign in and as what, and the record of who did what. for admins |
+| your account | your password, a second factor, and where you are signed in |
 
 ## 7. what investigate does
 
@@ -154,7 +156,7 @@ downloads are checked against a fixed checksum before anything reads them, and t
 
 ## 10. good to know
 
-- everything runs on your own machine. no cloud, no accounts, no api keys.
+- everything runs on your own machine. no cloud, nothing to sign up for, no api keys.
 - `./aegoria check` sends the sample logs through the running system and checks every step.
 - `./aegoria test` runs the tests of all three repos.
 - it is a student project from silicon days 2026 (garageisep). the rules were written for sample logs, public datasets and common linux tools, not tested on a busy production server.

@@ -4,8 +4,8 @@
 #   docker compose run --rm attack             a harmless fake attack, to see something happen
 #   docker compose run --rm demo               the sample logs, once
 #
-# only the console is published, and only on this machine. the other services have no login of
-# their own and can only be reached from inside.
+# only the console is published, and only on this machine. the other services can only be reached
+# from inside, and only answer to each other's tokens.
 
 name: aegoria
 
@@ -16,6 +16,7 @@ x-pipeline: &pipeline
     AEGORIA_AI_URL: http://ai:5001
     AEGORIA_DASHBOARD_URL: http://api:3001
     AEGORIA_INGEST_TOKEN: ${AEGORIA_INGEST_TOKEN:?run ./aegoria setup --docker first}
+    AEGORIA_SERVICE_TOKEN: &service-token ${AEGORIA_SERVICE_TOKEN:?run ./aegoria setup --docker, it adds what .env is missing}
   healthcheck: { disable: true }
   depends_on: &pipeline-needs
     engine: { condition: service_healthy }
@@ -40,6 +41,10 @@ services:
     environment:
       AEGORIA_SYSLOG_PATH: /logs/syslog
       AEGORIA_AUTHLOG_PATH: /logs/auth.log
+      # more logs from that folder, with commas between them: /logs/nginx/access.log,/logs/audit/audit.log
+      AEGORIA_EXTRA_LOGS: ${AEGORIA_EXTRA_LOGS:-}
+      AEGORIA_LOG_HOST: ${AEGORIA_LOG_HOST:-}
+      AEGORIA_SERVICE_TOKEN: *service-token
     # to watch this machine instead of the fake attack: AEGORIA_LOG_DIR=/var/log docker compose up
     volumes: ["${AEGORIA_LOG_DIR:-./.run/live}:/logs:ro"]
     restart: unless-stopped
@@ -47,6 +52,8 @@ services:
   ai:
     image: aegoria-ai
     build: ./ai-model
+    environment:
+      AEGORIA_SERVICE_TOKEN: *service-token
     volumes: [model:/state]
     restart: unless-stopped
 
@@ -61,8 +68,15 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       AUTH_SECRET: ${AUTH_SECRET}
       AEGORIA_INGEST_TOKEN: ${AEGORIA_INGEST_TOKEN}
+      AEGORIA_SERVICE_TOKEN: *service-token
       AEGORIA_RUST_URL: http://engine:3000
       AEGORIA_AI_URL: http://ai:5001
+      # wrong passwords are counted for the address they come from. the web server below passes it on, and this is
+      # the network it does that from
+      TRUST_PROXY: uniquelocal
+      # for webhooks: where people open the console, and receivers inside the network that may be sent to
+      CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8080}
+      AEGORIA_WEBHOOK_ALLOW: ${AEGORIA_WEBHOOK_ALLOW:-}
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
 
