@@ -43,7 +43,7 @@ flowchart LR
 
 | | what it does | built with |
 | :-- | :-- | :-- |
-| [aegoria-rust](https://github.com/aegoria/aegoria-rust) | reads syslog and auth logs, finds attacks with rules, and groups what belongs together into incidents | rust, axum |
+| [aegoria-rust](https://github.com/aegoria/aegoria-rust) | reads syslog, auth logs, journald, auditd and the access logs of web servers, finds attacks with rules, and groups what belongs together into incidents | rust, axum |
 | [ai-model](https://github.com/aegoria/ai-model) | learns what is normal on the system and gives a second opinion on every finding. also runs the pipeline and writes the pdf | python, scikit-learn, fastapi |
 | [aegoria-monitoring-dashboard](https://github.com/aegoria/aegoria-monitoring-dashboard) | stores everything, and has the console for working on incidents | node, postgres, react |
 
@@ -58,6 +58,8 @@ three ideas hold it together:
 ## watching real logs
 
 set `AEGORIA_SYSLOG_PATH` and `AEGORIA_AUTHLOG_PATH` in `.env` (with docker, `AEGORIA_LOG_DIR=/var/log`), start it, and run `./aegoria watch`. the user running it has to be allowed to read the files.
+
+other logs come on top with `AEGORIA_EXTRA_LOGS`, separated by commas: the access log of nginx or apache, `/var/log/audit/audit.log`, or a file that `journalctl -f -o json` writes to. with docker they are the paths inside, such as `/logs/nginx/access.log`. the [engine's readme](https://github.com/aegoria/aegoria-rust#log-formats) says what each of them needs.
 
 ## with others
 

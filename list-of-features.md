@@ -32,8 +32,8 @@ the `./aegoria` script in this repo runs the whole project, so nobody has to rem
 
 ### the engine
 
-- reads syslog and auth logs in the classic, iso and rfc 5424 formats
-- 24 rules for logins, break ins, privileges, dangerous commands, attack tools and network scans
+- reads syslog and auth logs in the classic, iso and rfc 5424 formats, journald, auditd, and the access logs of nginx and apache
+- 30 rules for logins, break ins, websites, privileges, dangerous commands, attack tools, network scans and forged log entries
 - every finding is tied to a [mitre att&ck](https://attack.mitre.org) technique and keeps the log lines that prove it
 - findings from the same place and time become one incident, so one attack is one story and not forty alerts
 - each incident gets a title, a score out of 100, the stages it reached and advice on what to do

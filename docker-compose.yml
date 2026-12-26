@@ -41,6 +41,9 @@ services:
     environment:
       AEGORIA_SYSLOG_PATH: /logs/syslog
       AEGORIA_AUTHLOG_PATH: /logs/auth.log
+      # more logs from that folder, with commas between them: /logs/nginx/access.log,/logs/audit/audit.log
+      AEGORIA_EXTRA_LOGS: ${AEGORIA_EXTRA_LOGS:-}
+      AEGORIA_LOG_HOST: ${AEGORIA_LOG_HOST:-}
       AEGORIA_SERVICE_TOKEN: *service-token
     # to watch this machine instead of the fake attack: AEGORIA_LOG_DIR=/var/log docker compose up
     volumes: ["${AEGORIA_LOG_DIR:-./.run/live}:/logs:ro"]
@@ -71,6 +74,9 @@ services:
       # wrong passwords are counted for the address they come from. the web server below passes it on, and this is
       # the network it does that from
       TRUST_PROXY: uniquelocal
+      # for webhooks: where people open the console, and receivers inside the network that may be sent to
+      CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8080}
+      AEGORIA_WEBHOOK_ALLOW: ${AEGORIA_WEBHOOK_ALLOW:-}
     depends_on: { db: { condition: service_healthy } }
     restart: unless-stopped
 
